@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vidscribe"
+version = "0.1.0"
+description = "Turn a video link into a timestamped transcript, key frames, slide sheets and top comments (yt-dlp + local Whisper)."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+dependencies = [
+  "yt-dlp[default]>=2025.1.1",
+  "imageio-ffmpeg",
+  "faster-whisper>=1.1",
+  "numpy",
+  "pillow",
+]
+keywords = ["video", "transcript", "whisper", "yt-dlp", "slides", "keyframes"]
+classifiers = [
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Topic :: Multimedia :: Video",
+]
+
+[project.optional-dependencies]
+deno = ["deno"]
+test = ["pytest"]
+
+[project.scripts]
+vidscribe = "vidscribe.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/nicohoeffler/vidscribe"
+
+[tool.setuptools]
+packages = ["vidscribe"]
