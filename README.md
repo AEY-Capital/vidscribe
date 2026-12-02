@@ -40,11 +40,11 @@ vidscribe_out/<video id>/
 ## Install
 
 ```
-pip install git+https://github.com/nicohoeffler/vidscribe
+pip install git+https://github.com/AEY-Capital/vidscribe
 ```
 
 Python 3.10+. ffmpeg is bundled through `imageio-ffmpeg`. For some YouTube formats yt-dlp needs a
-JavaScript runtime: `pip install "vidscribe[deno] @ git+https://github.com/nicohoeffler/vidscribe"`
+JavaScript runtime: `pip install "vidscribe[deno] @ git+https://github.com/AEY-Capital/vidscribe"`
 or install [deno](https://deno.com) yourself.
 
 ## Options
