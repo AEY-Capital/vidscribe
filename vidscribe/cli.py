@@ -3,7 +3,8 @@
     vidscribe <URL | local video file> [--out DIR] [--whisper small] [--maxh 720] [--at 8:33,9:58] [--cookies FILE]
 
 Output: <out>/<video id>/
-    meta.json, description.txt, transcript.md (timestamped), frames/NNNN_mm-ss.jpg,
+    meta.json, description.txt, transcript.md (timestamped), transcript.json, transcript.srt (Whisper only),
+    frames/NNNN_mm-ss.jpg,
     slides/sheet_NN.jpg, contact_sheet_NN.jpg, comments.md, frames_at/ (with --at)
 
 Transcript priority: manual subtitles > automatic subtitles > local Whisper (faster-whisper, CPU by default).
@@ -34,6 +35,21 @@ def ydl_opts(args, out, extra=None):
         o["proxy"] = args.proxy
     o.update(extra or {})
     return o
+
+
+def ffmpeg_read(video, *args):
+    """Decode through ffmpeg and return raw bytes. Fails loudly instead of returning an empty result."""
+    r = subprocess.run([FFMPEG, "-hide_banner", "-loglevel", "error", "-i", str(video), *args, "-"], capture_output=True)
+    if r.returncode and not r.stdout:
+        err = r.stderr.decode(errors="replace").strip().splitlines()
+        raise SystemExit(f"vidscribe: ffmpeg could not read {video}: {err[-1] if err else 'unknown error'}")
+    return r.stdout
+
+
+def has_audio(video):
+    """True if ffmpeg lists an audio stream (bundled ffmpeg comes without ffprobe)."""
+    r = subprocess.run([FFMPEG, "-hide_banner", "-i", str(video)], capture_output=True)
+    return re.search(r"^\s*Stream #.*: Audio:", r.stderr.decode(errors="replace"), re.M) is not None
 
 
 def ts(sec):
@@ -73,12 +89,21 @@ def group_paragraphs(lines, every=30):
     return paras
 
 
+def srt_time(sec):
+    ms = round(sec * 1000)
+    return f"{ms // 3600000:02d}:{ms // 60000 % 60:02d}:{ms // 1000 % 60:02d},{ms % 1000:03d}"
+
+
+def to_srt(segments):
+    return "\n".join(f"{i}\n{srt_time(s['start'])} --> {srt_time(s['end'])}\n{s['text']}\n"
+                     for i, s in enumerate(segments, 1))
+
+
 def whisper(video, model, device="cpu", compute_type="int8"):
-    """Local transcription with faster-whisper. Audio is decoded with ffmpeg (no PyAV needed)."""
+    """Local transcription with faster-whisper: ([{start, end, text}], language). Audio is decoded with ffmpeg."""
     import numpy as np
     from faster_whisper import WhisperModel
-    raw = subprocess.run([FFMPEG, "-hide_banner", "-loglevel", "error", "-i", str(video), "-ac", "1", "-ar", "16000",
-                          "-f", "f32le", "-"], capture_output=True).stdout
+    raw = ffmpeg_read(video, "-ac", "1", "-ar", "16000", "-f", "f32le")
     audio = np.frombuffer(raw, np.float32)
     wm = WhisperModel(model, device=device, compute_type=compute_type)
     try:
@@ -87,7 +112,7 @@ def whisper(video, model, device="cpu", compute_type="int8"):
     except RuntimeError:  # Silero VAD (onnxruntime) unavailable -> transcribe without VAD
         segs, info = wm.transcribe(audio, vad_filter=False)
         segs = list(segs)
-    return [(s.start, s.text.strip()) for s in segs], info.language
+    return [{"start": round(s.start, 3), "end": round(s.end, 3), "text": s.text.strip()} for s in segs], info.language
 
 
 def frames(video, outdir, n=0, fps=4, t_new=0.02, t_dup=0.01, min_len=1, recent=8):
@@ -102,8 +127,7 @@ def frames(video, outdir, n=0, fps=4, t_new=0.02, t_dup=0.01, min_len=1, recent=
     fd = outdir / "frames"
     shutil.rmtree(fd, ignore_errors=True)
     fd.mkdir(parents=True)
-    raw = subprocess.run([FFMPEG, "-hide_banner", "-loglevel", "error", "-i", str(video), "-vf",
-                          f"fps={fps},scale=160:90,format=gray", "-f", "rawvideo", "-"], capture_output=True).stdout
+    raw = ffmpeg_read(video, "-vf", f"fps={fps},scale=160:90,format=gray", "-f", "rawvideo")
     g = np.frombuffer(raw, np.uint8).reshape(-1, 90, 160).astype(np.int16)
     if not len(g):
         return []
@@ -260,14 +284,21 @@ def main(argv=None):
 
     # Transcript
     rank = a.langs.split(",")
-    src = None
+    src, lang, segments = None, None, []
     if subs:
         pref = sorted(subs, key=lambda f: next((i for i, k in enumerate(rank) if f.name.endswith(f".{k}.vtt")), 99))
         lines = vtt_to_lines(pref[0])
+        segments = [{"start": t, "text": line} for t, line in lines]
+        lang = pref[0].name.split(".")[-2]
         src = f"subtitles {pref[0].name}"
+    elif video is not None and not has_audio(video):
+        ffmpeg_read(video, "-frames:v", "1", "-f", "null")  # unreadable file -> clear error instead of an empty result
+        lines, src = [], "none (video has no audio track)"
     elif video is not None:
         print(f"no subtitles -> Whisper {a.whisper}", flush=True)
-        lines, lang = whisper(video, a.whisper, device=a.device)
+        segments, lang = whisper(video, a.whisper, device=a.device)
+        lines = [(s["start"], s["text"]) for s in segments]
+        (out / "transcript.srt").write_text(to_srt(segments), encoding="utf8")
         src = f"Whisper {a.whisper} ({lang})"
     else:
         lines = []
@@ -278,6 +309,8 @@ def main(argv=None):
         md += ["## Chapters", ""] + [f"- {ts(c['start_time'])} {c['title']}" for c in meta["chapters"]] + [""]
     md += ["## Transcript", ""] + [f"**{ts(t)}** · {p}\n" for t, p in paras]
     (out / "transcript.md").write_text("\n".join(md), encoding="utf8")
+    (out / "transcript.json").write_text(json.dumps({"source": src, "language": lang, "segments": segments},
+                                                    ensure_ascii=False, indent=1), encoding="utf8")
 
     # Frames
     fr = []

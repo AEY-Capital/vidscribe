@@ -14,6 +14,8 @@ vidscribe "https://www.youtube.com/watch?v=..." --maxh 1080
 ```
 vidscribe_out/<video id>/
   transcript.md        timestamped paragraphs (+ chapters if the video has them)
+  transcript.json      the same text as segments: start, text, and end when Whisper ran
+  transcript.srt       subtitles, written when Whisper transcribed the audio
   description.txt      the video description
   comments.md          top 60 comments by likes
   frames/              every new view, named NNNN_mm-ss.jpg
@@ -46,6 +48,8 @@ pip install git+https://github.com/AEY-Capital/vidscribe
 Python 3.10+. ffmpeg is bundled through `imageio-ffmpeg`. For some YouTube formats yt-dlp needs a
 JavaScript runtime: `pip install "vidscribe[deno] @ git+https://github.com/AEY-Capital/vidscribe"`
 or install [deno](https://deno.com) yourself.
+
+The project is not on PyPI; the package called `vidscribe` there is an unrelated tool.
 
 ## Options
 
@@ -81,6 +85,15 @@ the file valid longer.
 - Voice activity detection needs `onnxruntime`; without it vidscribe transcribes the whole audio, which is
   only slower.
 - If Python exits silently while loading the Whisper model on Windows, pin `pip install "ctranslate2==4.5.0" "setuptools<81"`.
+
+## Development
+
+```
+pip install -e ".[test]"
+pytest
+```
+
+The tests build tiny videos with ffmpeg and need neither network nor a Whisper model.
 
 ## License
 
